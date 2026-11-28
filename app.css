@@ -254,3 +254,6 @@ textarea { min-height: 120px; resize: vertical; }
   .logo img { height: 28px; }
 }
 @media (min-width: 821px) { .solo-cel { display: none !important; } }
+
+/* Safari deja pasar clics por los íconos de botones desactivados: se bloquean aquí */
+button[disabled] * { pointer-events: none; }

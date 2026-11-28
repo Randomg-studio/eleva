@@ -4,7 +4,7 @@ import { marked } from 'https://cdn.jsdelivr.net/npm/marked@12.0.2/+esm';
 import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3.1.6/+esm';
 
 const CFG = window.ELEVA_CONFIG || {};
-const DEMO = !CFG.SUPABASE_URL && ['localhost', '127.0.0.1'].includes(location.hostname) && location.search.includes('demo');
+const DEMO = ['localhost', '127.0.0.1'].includes(location.hostname) && location.search.includes('demo');   // solo en la compu del equipo
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const vista = $('#vista');
@@ -186,7 +186,7 @@ const almacen = {
   setItem: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
   removeItem: (k) => { try { localStorage.removeItem(k); } catch (e) {} },
 };
-const sb = CFG.SUPABASE_URL ? createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, { auth: { storage: almacen } }) : null;
+const sb = CFG.SUPABASE_URL && !DEMO ? createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, { auth: { storage: almacen } }) : null;
 
 async function rpc(nombre, args) {
   const { data, error } = await sb.rpc(nombre, args);
@@ -986,6 +986,7 @@ async function editorCurso(id) {
   const rutasDe = (x) => [x.datos?.ruta, ...(x.datos?.archivos || []).map((a) => a.ruta)].filter(Boolean);
   const subirA = async (bucket, archivo) => api.subir(bucket, `${c.id}/${Date.now()}-${limpiarNombre(archivo.name)}`, archivo);
   const pintar = () => {
+    bloques = bloques.filter((x) => x && x.id);
     vista.innerHTML = `<div class="pagina estrecha" style="max-width:900px">
       <p style="margin:0 0 14px"><a href="#/panel/cursos">← Mis cursos</a></p>
       <div class="fila" style="justify-content:space-between"><h1 style="margin:0">${esc(c.titulo)}</h1>
@@ -1030,7 +1031,8 @@ async function editorCurso(id) {
       </div>
     </div>`;
     enlazar();
-    if (abierto) editorBloque(bloques.find((b) => b.id === abierto));
+    const ab = abierto && bloques.find((b) => b.id === abierto);
+    if (ab) editorBloque(ab); else abierto = null;
   };
   const enlazar = () => {
     const f = $('#fc');
@@ -1074,16 +1076,20 @@ async function editorCurso(id) {
       const datos = { texto: { texto: '' }, imagen: {}, pdf: { archivos: [] }, video: { youtube: '' }, examen: { tipo: 'final' } }[tipo];
       try {
         const nb = await api.guardarBloque({ curso_id: c.id, orden: bloques.length + 1, tipo, titulo: '', datos });
+        if (!nb?.id) throw new Error('No se pudo crear la parte. Recarga la página e inténtalo otra vez.');
         bloques.push(nb); abierto = nb.id; pintar();
         $('#editor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } catch (x) { toast(mensajeError(x)); }
     }));
     $('#bloques').addEventListener('click', async (e) => {
       const fila = e.target.closest('.item-admin'); if (!fila || e.target.closest('#editor')) return;
-      const k = bloques.findIndex((b) => b.id === fila.dataset.id), b = bloques[k];
+      if (e.target.closest('button')?.disabled) return;
+      const k = bloques.findIndex((b) => b && b.id === fila.dataset.id), b = bloques[k];
+      if (k < 0 || !b) return;
       const mv = e.target.closest('[data-mover]');
       if (mv) {
         const j = k + Number(mv.dataset.mover);
+        if (j < 0 || j >= bloques.length) return;
         [bloques[k], bloques[j]] = [bloques[j], bloques[k]];
         bloques.forEach((x, n) => { x.orden = n + 1; });
         try { await api.ordenar(bloques); pintar(); } catch (x) { toast(mensajeError(x)); }
@@ -1159,11 +1165,20 @@ async function editorCurso(id) {
       if (b.tipo === 'examen') leerPreguntas();
       b.titulo = $('[name=titulo]', z).value.trim();
     };
+    const claveBorrador = 'eleva_borrador_' + b.id;
+    const guardarBorrador = () => { try { leer(); localStorage.setItem(claveBorrador, JSON.stringify({ titulo: b.titulo, texto: d.texto || '', cuando: Date.now() })); } catch (e) {} };
+    const borrarBorrador = () => { try { localStorage.removeItem(claveBorrador); } catch (e) {} };
+    let borrador = null;
+    try { borrador = JSON.parse(localStorage.getItem(claveBorrador) || 'null'); } catch (e) {}
+    if (borrador && (borrador.texto || '') === ((b.datos || {}).texto || '') && (borrador.titulo || '') === (b.titulo || '')) { borrarBorrador(); borrador = null; }
     const dibujar = () => {
-      z.innerHTML = `<label class="campo">Título de esta parte<input type="text" name="titulo" maxlength="150" value="${esc(b.titulo)}" placeholder="Ej.: ¿Qué es un KPI?"></label>${cuerpo()}
+      z.innerHTML = `${borrador ? `<div class="pista" style="background:var(--aviso-fondo);color:var(--aviso)"><b>Tienes texto sin guardar de antes.</b> <button type="button" class="btn chico" id="recuperar">Recuperarlo</button> <button type="button" class="btn chico claro" id="descartar">Descartarlo</button></div>` : ''}<label class="campo">Título de esta parte<input type="text" name="titulo" maxlength="150" value="${esc(b.titulo)}" placeholder="Ej.: ¿Qué es un KPI?"></label>${cuerpo()}
         <div class="fila fin"><button type="button" class="btn claro" id="cerrar-ed">Cerrar sin guardar</button><button type="button" class="btn" id="guardar-ed">Guardar parte</button></div>`;
       activarRicos(z);
-      $('#cerrar-ed', z).onclick = () => { abierto = null; pintar(); };
+      z.oninput = guardarBorrador;
+      $('#recuperar', z)?.addEventListener('click', () => { b.titulo = borrador.titulo || b.titulo; d.texto = borrador.texto; borrador = null; dibujar(); toast('Texto recuperado. Recuerda tocar «Guardar parte».'); });
+      $('#descartar', z)?.addEventListener('click', () => { borrarBorrador(); borrador = null; dibujar(); });
+      $('#cerrar-ed', z).onclick = () => { borrarBorrador(); abierto = null; pintar(); };
       $('#yt', z)?.addEventListener('input', (e) => { const id = idYoutube(e.target.value); $('#yt-vista', z).innerHTML = id ? `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" style="max-width:320px;border-radius:12px">` : (e.target.value ? '<p class="error">No reconozco ese enlace de YouTube.</p>' : ''); });
       $$('#tipo-ex .chip', z).forEach((x) => x.onclick = () => { d.tipo = x.dataset.v; $$('#tipo-ex .chip', z).forEach((y) => y.classList.toggle('si', y === x)); });
       $('#mas-p', z)?.addEventListener('click', () => { leer(); preguntas.push({ enunciado: '', opciones: ['', ''], correcta: -1 }); dibujar(); });
@@ -1183,9 +1198,9 @@ async function editorCurso(id) {
         toast('Archivo listo ✔'); dibujar();
       });
       z.onclick = async (e) => {
-        const t = e.target.closest('button'); if (!t) return;
+        const t = e.target.closest('button'); if (!t || t.disabled) return;
         if (t.dataset.quitar !== undefined) { leer(); const [a] = d.archivos.splice(Number(t.dataset.quitar), 1); dibujar(); b.datos = d; await api.guardarBloque({ id: b.id, curso_id: b.curso_id, orden: b.orden, tipo: b.tipo, titulo: b.titulo, datos: d }); if (!bloques.some((x) => x.id !== b.id && rutasDe(x).includes(a.ruta)) && !d.archivos.some((x) => x.ruta === a.ruta)) api.borrarArchivo('materiales', a.ruta).catch(() => {}); }
-        else if (t.dataset.subirA !== undefined) { leer(); const k = Number(t.dataset.subirA); [d.archivos[k - 1], d.archivos[k]] = [d.archivos[k], d.archivos[k - 1]]; dibujar(); }
+        else if (t.dataset.subirA !== undefined) { leer(); const k = Number(t.dataset.subirA); if (k < 1 || k >= (d.archivos || []).length) return; [d.archivos[k - 1], d.archivos[k]] = [d.archivos[k], d.archivos[k - 1]]; dibujar(); }
         else if (t.dataset.quitarP !== undefined) { leer(); preguntas.splice(Number(t.dataset.quitarP), 1); dibujar(); }
         else if (t.dataset.quitarO !== undefined) { leer(); const p = preguntas[Number(t.closest('.pregunta-edit').dataset.p)], j = Number(t.dataset.quitarO); p.opciones.splice(j, 1); if (p.correcta === j) p.correcta = -1; else if (p.correcta > j) p.correcta--; dibujar(); }
         else if (t.hasAttribute('data-mas-o')) { leer(); preguntas[Number(t.closest('.pregunta-edit').dataset.p)].opciones.push(''); dibujar(); }
@@ -1201,7 +1216,7 @@ async function editorCurso(id) {
             t.disabled = true;
             const nb = await api.guardarBloque({ id: b.id, curso_id: b.curso_id, orden: b.orden, tipo: b.tipo, titulo: b.titulo, datos: d });
             if (b.tipo === 'examen') await api.guardarPreguntas(b.id, preguntas);
-            Object.assign(b, nb); abierto = null; toast('Parte guardada ✔'); pintar();
+            Object.assign(b, nb || {}); borrarBorrador(); abierto = null; toast('Parte guardada ✔'); pintar();
           } catch (x) { t.disabled = false; toast(mensajeError(x)); }
         }
       };
