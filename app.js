@@ -5,6 +5,7 @@ import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3.1.6/+esm';
 
 const CFG = window.ELEVA_CONFIG || {};
 const DEMO = ['localhost', '127.0.0.1'].includes(location.hostname) && location.search.includes('demo');   // solo en la compu del equipo
+const INVITADO = /(^|[#&])type=invite(&|$)/.test(location.hash);   // llegó desde el correo de invitación: crea su contraseña
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const vista = $('#vista');
@@ -1243,10 +1244,12 @@ async function iniciar() {
   } else {
     sb.auth.onAuthStateChange((ev) => {
       if (ev === 'PASSWORD_RECOVERY') location.hash = '#/nueva-clave';
+      if (ev === 'SIGNED_IN' && INVITADO) location.hash = '#/nueva-clave';
       if (ev === 'SIGNED_OUT') { S.sesion = null; S.perfil = null; pintarNav(); }
     });
   }
   await cargarSesion();
+  if (INVITADO && S.sesion) location.hash = '#/nueva-clave';
   window.addEventListener('hashchange', ruta);
   ruta();
 }
