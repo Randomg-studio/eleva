@@ -175,6 +175,24 @@ textarea { min-height: 120px; resize: vertical; }
 .chip { border: 1.5px solid var(--borde); background: #fff; border-radius: 99px; padding: 8px 16px; cursor: pointer; font-weight: 700; }
 .chip.si { border-color: var(--azul); background: #E2EDFA; color: var(--marino); }
 
+/* Texto con formato */
+.rico { border: 1.5px solid var(--borde); border-radius: 12px; background: #fff; overflow: hidden; }
+.rico:focus-within { border-color: var(--azul); box-shadow: 0 0 0 3px rgba(7,86,172,.14); }
+.rico textarea { border: 0; border-radius: 0; min-height: 160px; box-shadow: none !important; }
+.rico-barra { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: #F3F7FC; border-bottom: 1px solid var(--borde); }
+.rico-barra button { border: 1px solid var(--borde); background: #fff; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 14px; color: var(--marino); font-weight: 600; }
+.rico-barra button:hover { background: #EAF1FA; }
+.rico-barra .rico-vista-btn { margin-left: auto; color: var(--azul); }
+.rico-vista { padding: 12px 14px; min-height: 160px; }
+
+/* Estrellas */
+.estrellas-elegir { display: flex; gap: 4px; }
+.estrellas-elegir button { background: none; border: 0; cursor: pointer; padding: 2px; color: #C9D4E3; }
+.estrellas-elegir button.si { color: #F2B01E; }
+.estrellas-elegir svg { width: 34px; height: 34px; fill: currentColor; stroke: none; }
+.estrellas-txt { color: #F2B01E; letter-spacing: 2px; }
+.resena { border-top: 1px solid var(--borde); padding: 12px 0; }
+
 /* Panel */
 .panel-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; border-bottom: 1px solid var(--borde); padding-bottom: 10px; }
 .panel-tabs a { text-decoration: none; color: var(--texto); padding: 9px 14px; border-radius: 10px; font-weight: 700; }

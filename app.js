@@ -60,6 +60,91 @@ const confirmar = (texto, si = 'Sí', no = 'Cancelar') => new Promise((ok) => {
   v.el.querySelector('[data-no]').onclick = () => { v.cerrar(); ok(false); };
 });
 
+
+// ---------- Texto con formato (negritas, listas, títulos) ----------
+const LETRAS = 'ABCDEF';
+// Convierte lo pegado desde Word, Google Docs o ChatGPT (HTML) a texto con formato simple (Markdown)
+function htmlAMarkdown(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const rec = (n, lista) => {
+    if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ');
+    if (n.nodeType !== 1) return '';
+    const t = n.tagName.toLowerCase();
+    const hijos = (l) => [...n.childNodes].map((h) => rec(h, l)).join('');
+    const peso = (n.style?.fontWeight || '');
+    switch (t) {
+      case 'script': case 'style': case 'meta': case 'title': return '';
+      case 'br': return '\n';
+      case 'strong': case 'b': { const x = hijos(lista).trim(); return x ? `**${x}**` : ''; }
+      case 'em': case 'i': { const x = hijos(lista).trim(); return x ? `*${x}*` : ''; }
+      case 'h1': case 'h2': return `\n\n## ${hijos(lista).trim()}\n\n`;
+      case 'h3': case 'h4': case 'h5': case 'h6': return `\n\n### ${hijos(lista).trim()}\n\n`;
+      case 'p': case 'div': return `\n\n${hijos(lista).trim()}\n\n`;
+      case 'ul': return '\n\n' + [...n.children].map((li) => `- ${rec(li, 'ul').trim()}`).join('\n') + '\n\n';
+      case 'ol': return '\n\n' + [...n.children].map((li, k) => `${k + 1}. ${rec(li, 'ol').trim()}`).join('\n') + '\n\n';
+      case 'li': return hijos(lista);
+      case 'a': { const h = n.getAttribute('href') || '', x = hijos(lista).trim(); return /^https?:\/\//.test(h) ? `[${x || h}](${h})` : x; }
+      case 'span': { const x = hijos(lista); return (/^(bold|[6-9]00)$/.test(peso) && x.trim()) ? `**${x.trim()}**` : x; }
+      default: return hijos(lista);
+    }
+  };
+  return rec(doc.body).replace(/\*\*\s*\*\*/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const campoRico = (name, etiqueta, valor, max = 20000) => `
+  <div class="campo">${etiqueta}
+    <div class="rico">
+      <div class="rico-barra" role="toolbar" aria-label="Formato">
+        <button type="button" data-f="negrita" title="Negrita"><b>N</b></button>
+        <button type="button" data-f="cursiva" title="Cursiva"><i>K</i></button>
+        <button type="button" data-f="titulo" title="Subtítulo">T</button>
+        <button type="button" data-f="lista" title="Lista con viñetas">• Lista</button>
+        <button type="button" data-f="numeros" title="Lista numerada">1. Lista</button>
+        <button type="button" data-f="enlace" title="Enlace">Enlace</button>
+        <button type="button" data-f="vista" class="rico-vista-btn">Ver cómo queda</button>
+      </div>
+      <textarea name="${name}" maxlength="${max}">${esc(valor || '')}</textarea>
+      <div class="rico-vista md oculto"></div>
+    </div>
+    <small>Puedes pegar texto de Word, Google Docs o ChatGPT: las negritas y listas se mantienen.</small>
+  </div>`;
+function activarRicos(raiz) {
+  $$('.rico', raiz).forEach((r) => {
+    if (r.dataset.listo) return; r.dataset.listo = '1';
+    const ta = $('textarea', r), vistaR = $('.rico-vista', r);
+    const envolver = (antes, despues, ejemplo) => {
+      const a = ta.selectionStart, b = ta.selectionEnd, sel = ta.value.slice(a, b) || ejemplo;
+      ta.setRangeText(antes + sel + despues, a, b, 'end'); ta.focus();
+      ta.setSelectionRange(a + antes.length, a + antes.length + sel.length);
+    };
+    const prefijo = (fn) => {
+      const a = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1, b = ta.selectionEnd;
+      const lineas = ta.value.slice(a, b).split('\n').map(fn);
+      ta.setRangeText(lineas.join('\n'), a, b, 'end'); ta.focus();
+    };
+    $('.rico-barra', r).addEventListener('click', (e) => {
+      const f = e.target.closest('button')?.dataset.f; if (!f) return;
+      if (f === 'negrita') envolver('**', '**', 'texto');
+      else if (f === 'cursiva') envolver('*', '*', 'texto');
+      else if (f === 'titulo') prefijo((l) => '## ' + l.replace(/^#+\s*/, ''));
+      else if (f === 'lista') prefijo((l) => '- ' + l.replace(/^(-|\d+\.)\s*/, ''));
+      else if (f === 'numeros') prefijo((l, k) => `${k + 1}. ` + l.replace(/^(-|\d+\.)\s*/, ''));
+      else if (f === 'enlace') { const u = prompt('Pega el enlace (https://…)'); if (u && /^https?:\/\//.test(u.trim())) envolver('[', `](${u.trim()})`, 'texto del enlace'); }
+      else if (f === 'vista') {
+        const ver = vistaR.classList.toggle('oculto') === false;
+        ta.classList.toggle('oculto', ver); e.target.closest('button').textContent = ver ? 'Seguir editando' : 'Ver cómo queda';
+        if (ver) vistaR.innerHTML = md(ta.value) || '<p class="suave">(vacío)</p>';
+      }
+    });
+    ta.addEventListener('paste', (e) => {
+      const html = e.clipboardData?.getData('text/html');
+      if (!html || !/<(b|strong|li|h[1-6]|em|i|span[^>]*font-weight)/i.test(html)) return;
+      e.preventDefault();
+      ta.setRangeText(htmlAMarkdown(html), ta.selectionStart, ta.selectionEnd, 'end');
+    });
+  });
+}
+const promptPortada = (titulo) => `Crea una imagen de portada horizontal para un curso en línea llamado «${titulo}». Medidas: 1280 × 720 píxeles (formato 16:9). Estilo moderno, limpio y profesional, con colores azul marino (#09234B), azul (#0756AC) y celeste (#00BCEB) sobre fondo claro. Deja espacio libre a la izquierda para el título. Si incluyes texto, que sea solo el título del curso, grande y bien escrito en español. Sin logotipos de otras marcas ni personas reales.`;
+
 // ---------- Contraseñas: ojito y barra de seguridad ----------
 function fuerzaClave(c) {
   let p = 0;
@@ -132,7 +217,7 @@ const apiReal = {
   async borrarArchivo(bucket, ruta) { if (ruta) await sb.storage.from(bucket).remove([ruta]); },
   // Cuentas
   async sesion() { return (await sb.auth.getSession()).data.session; },
-  async perfil(id) { const { data } = await sb.from('eleva_perfiles').select('nombre,es_admin').eq('id', id).maybeSingle(); return data; },
+  async perfil(id) { const { data } = await sb.from('eleva_perfiles').select('nombre,es_admin,es_editor').eq('id', id).maybeSingle(); return data; },
   async entrar(correo, clave) { const { error } = await sb.auth.signInWithPassword({ email: correo, password: clave }); if (error) throw error; },
   async registrar(nombre, correo, clave) {
     const { data, error } = await sb.auth.signUp({ email: correo, password: clave, options: { data: { nombre, mayor_edad: true }, emailRedirectTo: CFG.SITIO } });
@@ -174,11 +259,20 @@ const apiReal = {
   resumen: () => rpc('eleva_admin_resumen'),
   async pagoConfig() { const d = await tabla(sb.from('eleva_config').select('valor').eq('clave', 'pago').maybeSingle()); return d?.valor || {}; },
   guardarPago: (valor) => tabla(sb.from('eleva_config').upsert({ clave: 'pago', valor })),
+  editoresAdmin: () => rpc('eleva_admin_editores'),
+  ponerEditor: (correo, si) => rpc('eleva_admin_editor', { p_correo: correo, p_editor: si }),
+  resenasAdmin: () => rpc('eleva_admin_resenas'),
+  moderar: (id, estado) => rpc('eleva_admin_moderar', { p_id: id, p_estado: estado }),
+  guardarResena: (curso, estrellas, texto) => rpc('eleva_guardar_resena', { p_curso: curso || null, p_estrellas: estrellas, p_texto: texto, p_publicar: true }),
+  miResena: (curso) => rpc('eleva_mi_resena', { p_curso: curso || null }),
+  resenasPublicas: (slug) => rpc('eleva_resenas_publicas', { p_slug: slug || null }),
 };
 
 let api = apiReal;
 const S = { sesion: null, perfil: null, curso: null, pago: null };
 const esAdmin = () => !!S.perfil?.es_admin;
+const esEditor = () => !!S.perfil?.es_editor;
+const puedeEditar = () => esAdmin() || esEditor();
 
 // ---------- Navegación ----------
 function pintarNav() {
@@ -186,7 +280,7 @@ function pintarNav() {
   $('#nav').innerHTML = `
     <a href="#/" class="ocultar-cel">Cursos</a>
     ${S.sesion ? '<a href="#/mis-cursos">Mis cursos</a>' : ''}
-    ${esAdmin() ? '<a href="#/panel">Panel</a>' : ''}
+    ${esAdmin() ? '<a href="#/panel">Panel</a>' : esEditor() ? '<a href="#/panel/cursos">Editor</a>' : ''}
     ${S.sesion ? '<button id="salir" type="button">Salir</button>' : `<a href="#/entrar" ${r.startsWith('#/entrar') ? 'aria-current="page"' : ''}>Entrar</a><a class="btn chico" href="#/registro">Crear cuenta</a>`}`;
   $('#salir')?.addEventListener('click', async () => { await api.salir(); S.sesion = null; S.perfil = null; pintarNav(); location.hash = '#/'; toast('Cerraste sesión.'); });
 }
@@ -294,6 +388,47 @@ function mostrarPago(codigo, nombre, monto) {
   v.el.addEventListener('click', (e) => { if (e.target.closest('[data-cerrar]')) ruta(); });
 }
 
+
+// ---------- Opiniones (estrellas y comentario, moderadas por el dueño) ----------
+async function cajaResena(el, curso, titulo) {
+  let mia = null;
+  try { mia = await api.miResena(curso); } catch (e) {}
+  let estrellas = mia?.estrellas || 0;
+  const pintar = (editando) => {
+    if (mia && !editando) {
+      el.innerHTML = `<div class="caja" style="box-shadow:none"><h3 style="margin-top:0">Tu opinión ${curso ? 'sobre este curso' : 'sobre Eleva'}</h3>
+        <p style="margin:0"><span class="estrellas-txt">${'★'.repeat(mia.estrellas)}${'☆'.repeat(5 - mia.estrellas)}</span></p><p>${esc(mia.texto)}</p>
+        <p class="suave chico">${mia.estado === 'aprobada' ? '✔ Publicada' : mia.estado === 'rechazada' ? 'No se publicó' : 'En revisión: la publicamos cuando la revisemos.'}</p>
+        <button class="btn claro chico" id="cambiar-op">Cambiar mi opinión</button></div>`;
+      $('#cambiar-op', el).onclick = () => pintar(true);
+      return;
+    }
+    el.innerHTML = `<form class="caja form" style="box-shadow:none" id="f-op">
+      <h3 style="margin:0">${curso ? `¿Qué te pareció «${esc(titulo)}»?` : '¿Qué te parece Eleva?'}</h3>
+      <div class="estrellas-elegir" role="radiogroup" aria-label="Estrellas">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} ${n === 1 ? 'estrella' : 'estrellas'}" class="${n <= estrellas ? 'si' : ''}">${ico('estrella', 'x')}</button>`).join('')}</div>
+      <label class="campo">Tu comentario<textarea name="texto" minlength="10" maxlength="500" required style="min-height:90px" placeholder="Cuéntanos qué aprendiste o qué mejorarías">${esc(mia?.texto || '')}</textarea></label>
+      <label class="casilla"><input type="checkbox" name="publicar" required><span>Permito que Eleva muestre mi opinión con mi primer nombre y la inicial de mi apellido.</span></label>
+      <div class="fila fin"><button class="btn" type="submit">Enviar opinión</button></div></form>`;
+    const f = $('#f-op', el);
+    $$('.estrellas-elegir button', el).forEach((b) => b.onclick = () => { estrellas = Number(b.dataset.n); $$('.estrellas-elegir button', el).forEach((x) => x.classList.toggle('si', Number(x.dataset.n) <= estrellas)); });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!estrellas) return toast('Elige de 1 a 5 estrellas.');
+      try { await api.guardarResena(curso, estrellas, f.texto.value.trim()); mia = { estrellas, texto: f.texto.value.trim(), estado: 'pendiente' }; toast('¡Gracias por tu opinión!'); pintar(false); }
+      catch (x) { toast(mensajeError(x)); }
+    });
+  };
+  pintar(false);
+}
+async function listaResenas(el, slug) {
+  let r = null;
+  try { r = await api.resenasPublicas(slug); } catch (e) { return; }
+  if (!r?.total) { el.innerHTML = ''; return; }
+  el.innerHTML = `<h2 class="seccion" style="margin-top:32px">Opiniones de alumnos</h2>
+    ${r.total >= 3 ? `<p><span class="estrellas-txt">★</span> <b>${r.promedio}</b> de 5 · ${r.total} opiniones</p>` : ''}
+    ${r.resenas.map((x) => `<div class="resena"><span class="estrellas-txt">${'★'.repeat(x.estrellas)}${'☆'.repeat(5 - x.estrellas)}</span><p style="margin:4px 0">${esc(x.texto)}</p><span class="suave chico">${esc(x.nombre)} · ${esc(x.fecha)}</span></div>`).join('')}`;
+}
+
 // ---------- Página del curso ----------
 async function vistaCurso(slug) {
   cargando();
@@ -335,6 +470,8 @@ async function vistaCurso(slug) {
     </div>
   </div>`;
   $('#comprar')?.addEventListener('click', () => comprar({ curso: c.id, nombre: c.titulo, monto: c.precio }));
+  const ops = document.createElement('div'); $('.curso-cab > div').appendChild(ops); listaResenas(ops, c.slug);
+  if (c.acceso && c.bloques.some((b) => b.hecho)) { const t = document.createElement('div'); t.style.marginTop = '28px'; $('.curso-cab > div').appendChild(t); cajaResena(t, c.id, c.titulo); }
   $('#ver-pedido')?.addEventListener('click', () => mostrarPago(c.pedido_pendiente, c.titulo, c.precio));
 }
 
@@ -398,6 +535,7 @@ async function vistaLector(slug, i) {
       const todo = c.bloques.every((x) => x.hecho);
       sig.innerHTML = todo ? '<span class="etiqueta ok" style="font-size:15px;padding:8px 14px">¡Terminaste el curso! 🎉</span>'
         : (b.tipo !== 'examen' ? '<button class="btn" id="seguir">Marcar como visto</button>' : '');
+      if (todo && !$('#op-final')) { const d = document.createElement('div'); d.id = 'op-final'; d.style.marginTop = '24px'; $('.contenido').appendChild(d); cajaResena(d, c.id, c.titulo); }
     } else sig.innerHTML = `<button class="btn" id="seguir" ${habil ? '' : 'disabled'}>${b.tipo === 'examen' || b.hecho ? 'Siguiente →' : 'Marcar como visto y seguir →'}</button>`;
     $('#seguir')?.addEventListener('click', async () => {
       try {
@@ -523,7 +661,7 @@ async function rendirExamen(zona, b, c, alAprobar) {
   const preguntas = await api.examen(b.id);
   zona.innerHTML = `<form id="examen">${preguntas.map((p, k) => `
     <fieldset class="pregunta"><legend>${k + 1}. ${esc(p.enunciado)}</legend>
-      ${p.opciones.map((o, j) => `<label class="opcion"><input type="radio" name="${esc(p.id)}" value="${j}" required><span>${esc(o)}</span></label>`).join('')}
+      ${p.opciones.map((o, j) => `<label class="opcion"><input type="radio" name="${esc(p.id)}" value="${j}" required><span><b>${LETRAS[j]})</b> ${esc(o)}</span></label>`).join('')}
     </fieldset>`).join('')}
     <p class="error oculto" id="falta">Responde todas las preguntas antes de enviar.</p>
     <button class="btn grande" type="submit">Enviar respuestas</button></form>`;
@@ -567,7 +705,9 @@ async function vistaMisCursos() {
         </div></a>`;
     }).join('')}</div>`
     : '<div class="caja vacio"><p class="grande">Aún no tienes cursos</p><p class="suave">Si ya pagaste, tu curso aparecerá aquí cuando lo activemos.</p><a class="btn" href="#/">Ver cursos</a></div>'}
+    <div id="op-servicio" style="margin-top:32px;max-width:640px"></div>
   </div>`;
+  cajaResena($('#op-servicio'), null, 'Eleva');
 }
 
 // ---------- Cuentas ----------
@@ -677,12 +817,15 @@ async function exigir2fa() {
     });
   });
 }
-const PESTANAS = [['resumen', 'Resumen'], ['cursos', 'Cursos'], ['paquetes', 'Paquetes'], ['pedidos', 'Pedidos'], ['ajustes', 'Ajustes']];
-const cabPanel = (act) => `<h1>Panel de Eleva</h1><nav class="panel-tabs">${PESTANAS.map(([k, t]) => `<a href="#/panel/${k}" class="${k === act ? 'si' : ''}">${t}</a>`).join('')}</nav>`;
+const PESTANAS = [['resumen', 'Resumen'], ['cursos', 'Cursos'], ['paquetes', 'Paquetes'], ['pedidos', 'Pedidos'], ['resenas', 'Reseñas'], ['editores', 'Editores'], ['ajustes', 'Ajustes']];
+const cabPanel = (act) => esAdmin()
+  ? `<h1>Panel de Eleva</h1><nav class="panel-tabs">${PESTANAS.map(([k, t]) => `<a href="#/panel/${k}" class="${k === act ? 'si' : ''}">${t}</a>`).join('')}</nav>`
+  : `<h1>Panel de editor</h1><p class="suave" style="margin-top:-6px">Aquí creas y editas los cursos de Eleva. Para publicar uno, márcalo como «Publicar».</p>`;
 
 async function vistaPanel(seccion, id) {
   if (!exigirSesion('#/panel')) return;
-  if (!esAdmin()) return irA('#/');
+  if (!puedeEditar()) return irA('#/');
+  if (!esAdmin() && !['cursos', 'curso'].includes(seccion)) return irA('#/panel/cursos');
   cargando();
   if (!(await exigir2fa())) return;
   if (seccion === 'curso') return editorCurso(id);
@@ -715,6 +858,36 @@ async function vistaPanel(seccion, id) {
     await panelPaquetes(sec);
   } else if (seccion === 'pedidos') {
     await panelPedidos(sec);
+  } else if (seccion === 'resenas') {
+    const lista = await api.resenasAdmin();
+    sec.innerHTML = `<p class="suave">Las opiniones salen en Eleva solo cuando las apruebas. Aprueba también las negativas honestas; rechaza solo insultos, spam o datos personales.</p>
+      ${lista.length ? `<div class="lista-admin">${lista.map((x) => `<div class="item-admin"><div class="crece">
+        <b>${'★'.repeat(x.estrellas)}${'☆'.repeat(5 - x.estrellas)}</b> · ${esc(x.que)}<br>
+        <span>${esc(x.texto)}</span><br><span class="suave chico">${esc(x.nombre)} · ${fechaHora(x.actualizado)}</span></div>
+        ${x.estado === 'pendiente' ? `<button class="btn chico verde" data-mod="aprobada" data-id="${x.id}">Aprobar</button><button class="btn chico peligro" data-mod="rechazada" data-id="${x.id}">Rechazar</button>`
+          : `<span class="etiqueta ${x.estado === 'aprobada' ? 'ok' : 'mal'}">${x.estado === 'aprobada' ? 'Aprobada' : 'Rechazada'}</span><button class="btn chico claro" data-mod="${x.estado === 'aprobada' ? 'rechazada' : 'aprobada'}" data-id="${x.id}">${x.estado === 'aprobada' ? 'Quitar' : 'Aprobar'}</button>`}
+      </div>`).join('')}</div>` : '<div class="caja vacio"><p class="grande">Aún no hay opiniones</p></div>'}`;
+    sec.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-mod]'); if (!b) return;
+      try { await api.moderar(b.dataset.id, b.dataset.mod); toast('Listo ✔'); vistaPanel('resenas'); } catch (x) { toast(mensajeError(x)); }
+    });
+  } else if (seccion === 'editores') {
+    const lista = await api.editoresAdmin();
+    sec.innerHTML = `<div class="caja" style="max-width:640px"><h2 style="margin-top:0">Editores de cursos</h2>
+      <p class="suave">Un editor entra a Eleva con su propia cuenta y solo ve el <b>Panel de editor</b>: crea y edita cursos. No ve pedidos, pagos, paquetes, reseñas ni la consola madre. También necesita la verificación en dos pasos.</p>
+      <ol class="chico"><li>Pídele que cree su cuenta en Eleva (Crear cuenta).</li><li>Escribe aquí su correo y toca «Hacer editor».</li></ol>
+      <form class="fila" id="fe"><input type="email" name="correo" required placeholder="correo@ejemplo.com" style="flex:1;min-width:200px"><button class="btn" type="submit">Hacer editor</button></form>
+      <div class="lista-admin" style="margin-top:16px">${lista.map((x) => `<div class="item-admin"><div class="crece"><b>${esc(x.nombre || '—')}</b><br><span class="suave chico">${esc(x.email)}</span></div>
+        <button class="btn chico peligro" data-quitar-ed="${esc(x.email)}">Quitar</button></div>`).join('') || '<p class="suave">Aún no hay editores.</p>'}</div></div>`;
+    $('#fe').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await api.ponerEditor(new FormData(e.target).get('correo').trim(), true); toast('Editor agregado ✔'); vistaPanel('editores'); } catch (x) { toast(mensajeError(x)); }
+    });
+    sec.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-quitar-ed]'); if (!b) return;
+      if (!(await confirmar(`¿Quitar a ${b.dataset.quitarEd} como editor?`, 'Sí, quitar'))) return;
+      try { await api.ponerEditor(b.dataset.quitarEd, false); toast('Quitado'); vistaPanel('editores'); } catch (x) { toast(mensajeError(x)); }
+    });
   } else if (seccion === 'ajustes') {
     const p = await api.pagoConfig();
     sec.innerHTML = `<div class="caja estrecha" style="max-width:640px"><h2>Cómo te pagan</h2>
@@ -810,6 +983,7 @@ async function panelPaquetes(sec) {
 // ---------- Editor de un curso ----------
 async function editorCurso(id) {
   let c = await api.cursoAdmin(id), bloques = await api.bloquesAdmin(id), abierto = null;
+  const rutasDe = (x) => [x.datos?.ruta, ...(x.datos?.archivos || []).map((a) => a.ruta)].filter(Boolean);
   const subirA = async (bucket, archivo) => api.subir(bucket, `${c.id}/${Date.now()}-${limpiarNombre(archivo.name)}`, archivo);
   const pintar = () => {
     vista.innerHTML = `<div class="pagina estrecha" style="max-width:900px">
@@ -820,10 +994,13 @@ async function editorCurso(id) {
         <h2 style="margin:0">1. Datos y portada</h2>
         <label class="campo">Título del curso<input type="text" name="titulo" required minlength="3" maxlength="120" value="${esc(c.titulo)}"></label>
         <label class="campo">Frase corta <small>se ve en la tarjeta del curso</small><input type="text" name="resumen" maxlength="300" value="${esc(c.resumen)}"></label>
-        <label class="campo">De qué trata <small>puedes usar **negrita** y listas con «- »</small><textarea name="descripcion" maxlength="5000">${esc(c.descripcion)}</textarea></label>
-        <div class="campo">Portada <small>imagen horizontal (16:9), JPG, PNG o WebP de hasta 3 MB</small>
+        ${campoRico('descripcion', 'De qué trata', c.descripcion, 5000)}
+        <div class="campo">Portada
+          <div class="pista"><b>Medidas:</b> 1280 × 720 píxeles (horizontal, 16:9) · <b>Formato:</b> JPG o WebP (PNG también sirve) · <b>Peso:</b> ideal menos de 500 KB, máximo 3 MB.<br>
+            Puedes hacerla en Canva o Photoshop, o pedirla a ChatGPT con el botón «Copiar prompt».</div>
           <div class="fila"><div class="mini" style="width:160px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:var(--grad)">${c.portada ? `<img src="${esc(api.portadaUrl(c.portada))}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
-          <label class="subir btn claro chico">Subir portada<input type="file" id="portada" accept="image/jpeg,image/png,image/webp"></label></div></div>
+          <label class="subir btn claro chico">${c.portada ? 'Cambiar portada' : 'Subir portada'}<input type="file" id="portada" accept="image/jpeg,image/png,image/webp"></label>
+          <button type="button" class="btn linea chico" id="copiar-prompt">Copiar prompt para ChatGPT</button></div></div>
         <div class="campo">Precio
           <div class="chips" id="precios">${[9, 15].map((v) => `<button type="button" class="chip ${Number(c.precio) === v ? 'si' : ''}" data-v="${v}">S/ ${v}</button>`).join('')}
           <input type="number" name="precio" min="0" step="0.01" value="${esc(c.precio)}" style="max-width:130px" aria-label="Otro precio"></div></div>
@@ -843,8 +1020,9 @@ async function editorCurso(id) {
             <div class="crece"><b>${k + 1}. ${esc(b.titulo || TIPOS[b.tipo][1])}</b><br><span class="suave chico">${TIPOS[b.tipo][1]}${b.tipo === 'examen' ? ` · ${b.datos?.tipo === 'intermedio' ? 'intermedio' : 'final'}` : ''}${b.tipo === 'pdf' ? ` · ${(b.datos?.archivos || []).length} archivo(s)` : ''}</span></div>
             <button class="icono-btn" data-mover="-1" ${k === 0 ? 'disabled' : ''} aria-label="Subir">${ico('arriba')}</button>
             <button class="icono-btn" data-mover="1" ${k === bloques.length - 1 ? 'disabled' : ''} aria-label="Bajar">${ico('abajo')}</button>
-            <button class="icono-btn" data-editar aria-label="Editar">${ico('lapiz')}</button>
-            <button class="icono-btn" data-borrar aria-label="Borrar">${ico('basura')}</button>
+            <button class="icono-btn" data-editar aria-label="Editar" title="Editar">${ico('lapiz')}</button>
+            <button class="icono-btn" data-duplicar aria-label="Duplicar" title="Duplicar">${ico('copiar')}</button>
+            <button class="icono-btn" data-borrar aria-label="Borrar" title="Borrar">${ico('basura')}</button>
             ${abierto === b.id ? '<div class="editor-bloque" id="editor"></div>' : ''}
           </div>`).join('') || '<p class="suave">Todavía no hay partes. Agrega la primera con los botones de abajo.</p>'}</div>
         <h3 style="margin-top:22px">Agregar una parte</h3>
@@ -858,9 +1036,22 @@ async function editorCurso(id) {
     const f = $('#fc');
     $$('#precios .chip').forEach((b) => b.addEventListener('click', () => { f.precio.value = b.dataset.v; $$('#precios .chip').forEach((x) => x.classList.toggle('si', x === b)); }));
     f.precio.addEventListener('input', () => $$('#precios .chip').forEach((x) => x.classList.toggle('si', Number(x.dataset.v) === Number(f.precio.value))));
+    activarRicos(f);
+    $('#copiar-prompt').addEventListener('click', async () => {
+      const t = promptPortada(f.titulo.value.trim() || c.titulo);
+      try { await navigator.clipboard.writeText(t); toast('Prompt copiado ✔ Pégalo en ChatGPT.'); }
+      catch (e) { ventana(`<h3 style="margin-top:0">Copia este texto</h3><textarea readonly style="min-height:180px">${esc(t)}</textarea><div class="fila fin" style="margin-top:10px"><button class="btn" data-cerrar>Listo</button></div>`); }
+    });
     $('#portada').addEventListener('change', async (e) => {
       const a = e.target.files[0]; if (!a) return;
       if (a.size > 3 * 1024 * 1024) return toast('La portada pesa más de 3 MB. Achícala e inténtalo otra vez.');
+      const med = await new Promise((ok) => { const im = new Image(); im.onload = () => ok([im.naturalWidth, im.naturalHeight]); im.onerror = () => ok(null); im.src = URL.createObjectURL(a); });
+      if (med) {
+        const [w, h] = med, r = w / h;
+        if (w < 960 || Math.abs(r - 16 / 9) > 0.08) {
+          if (!(await confirmar(`Tu imagen mide ${w} × ${h} píxeles. Lo ideal es 1280 × 720 (horizontal 16:9); si no, puede verse recortada o borrosa. ¿Subirla igual?`, 'Subir igual', 'Elegir otra'))) { e.target.value = ''; return; }
+        }
+      }
       try { toast('Subiendo portada…'); const vieja = c.portada; const r = await subirA('portadas', a); c = await api.guardarCurso({ ...c, portada: r }); await api.borrarArchivo('portadas', vieja); toast('Portada lista ✔'); pintar(); }
       catch (x) { toast(mensajeError(x)); }
     });
@@ -897,12 +1088,20 @@ async function editorCurso(id) {
         bloques.forEach((x, n) => { x.orden = n + 1; });
         try { await api.ordenar(bloques); pintar(); } catch (x) { toast(mensajeError(x)); }
       } else if (e.target.closest('[data-editar]')) { abierto = abierto === b.id ? null : b.id; pintar(); }
+      else if (e.target.closest('[data-duplicar]')) {
+        try {
+          const copia = await api.guardarBloque({ curso_id: c.id, orden: b.orden + 1, tipo: b.tipo, titulo: (b.titulo ? b.titulo + ' (copia)' : '').slice(0, 150), datos: structuredClone(b.datos || {}) });
+          if (b.tipo === 'examen') await api.guardarPreguntas(copia.id, (await api.preguntasAdmin(b.id)).map((p) => ({ enunciado: p.enunciado, opciones: p.opciones, correcta: p.correcta })));
+          bloques.splice(k + 1, 0, copia); bloques.forEach((x, n) => { x.orden = n + 1; }); await api.ordenar(bloques);
+          abierto = copia.id; toast('Parte duplicada ✔'); pintar();
+        } catch (x) { toast(mensajeError(x)); }
+      }
       else if (e.target.closest('[data-borrar]')) {
         if (!(await confirmar(`¿Borrar la parte «${b.titulo || TIPOS[b.tipo][1]}»?`, 'Sí, borrar'))) return;
         try {
           await api.borrarBloque(b.id);
-          for (const r of [b.datos?.ruta, ...(b.datos?.archivos || []).map((a) => a.ruta)]) if (r) await api.borrarArchivo('materiales', r).catch(() => {});
-          bloques.splice(k, 1); bloques.forEach((x, n) => { x.orden = n + 1; }); await api.ordenar(bloques); if (abierto === b.id) abierto = null; pintar();
+          bloques.splice(k, 1);
+          for (const r of rutasDe(b)) if (!bloques.some((x) => rutasDe(x).includes(r))) await api.borrarArchivo('materiales', r).catch(() => {}); bloques.forEach((x, n) => { x.orden = n + 1; }); await api.ordenar(bloques); if (abierto === b.id) abierto = null; pintar();
         } catch (x) { toast(mensajeError(x)); }
       }
     });
@@ -910,7 +1109,7 @@ async function editorCurso(id) {
   const editorBloque = async (b) => {
     const z = $('#editor'), d = structuredClone(b.datos || {});
     let preguntas = b.tipo === 'examen' ? (await api.preguntasAdmin(b.id)).map((p) => ({ enunciado: p.enunciado, opciones: [...p.opciones], correcta: p.correcta })) : [];
-    const campoTexto = (et, extra = '') => `<label class="campo">${et} <small>puedes usar **negrita** y listas con «- »${extra}</small><textarea name="texto" maxlength="20000">${esc(d.texto || '')}</textarea></label>`;
+    const campoTexto = (et, extra = '') => campoRico('texto', `${et}${extra ? ` <small>${extra.replace(/^ · /, '')}</small>` : ''}`, d.texto);
     const cuerpo = () => {
       switch (b.tipo) {
         case 'texto': return campoTexto('Texto');
@@ -937,8 +1136,8 @@ async function editorCurso(id) {
           <div id="preguntas" style="display:grid;gap:10px">${preguntas.map((p, k) => `<div class="pregunta-edit" data-p="${k}">
             <div class="fila"><b style="flex:1">Pregunta ${k + 1}</b><button type="button" class="icono-btn" data-quitar-p="${k}" aria-label="Quitar pregunta">${ico('basura')}</button></div>
             <input type="text" data-enunciado value="${esc(p.enunciado)}" placeholder="Escribe la pregunta" maxlength="1000">
-            ${p.opciones.map((o, j) => `<div class="opcion-edit"><input type="radio" name="ok${k}" data-correcta="${j}" ${p.correcta === j ? 'checked' : ''} aria-label="Respuesta correcta">
-              <input type="text" data-opcion="${j}" value="${esc(o)}" placeholder="Opción ${j + 1}" maxlength="300">
+            ${p.opciones.map((o, j) => `<div class="opcion-edit"><input type="radio" name="ok${k}" data-correcta="${j}" ${p.correcta === j ? 'checked' : ''} aria-label="Marcar ${LETRAS[j]} como correcta"><b style="width:18px">${LETRAS[j]}</b>
+              <input type="text" data-opcion="${j}" value="${esc(o)}" placeholder="Opción ${LETRAS[j]}" maxlength="300">
               ${p.opciones.length > 2 ? `<button type="button" class="icono-btn" data-quitar-o="${j}" aria-label="Quitar opción">${ico('basura')}</button>` : ''}</div>`).join('')}
             ${p.opciones.length < 6 ? '<button type="button" class="btn claro chico" data-mas-o style="justify-self:start">+ Opción</button>' : ''}
           </div>`).join('')}</div>
@@ -963,6 +1162,7 @@ async function editorCurso(id) {
     const dibujar = () => {
       z.innerHTML = `<label class="campo">Título de esta parte<input type="text" name="titulo" maxlength="150" value="${esc(b.titulo)}" placeholder="Ej.: ¿Qué es un KPI?"></label>${cuerpo()}
         <div class="fila fin"><button type="button" class="btn claro" id="cerrar-ed">Cerrar sin guardar</button><button type="button" class="btn" id="guardar-ed">Guardar parte</button></div>`;
+      activarRicos(z);
       $('#cerrar-ed', z).onclick = () => { abierto = null; pintar(); };
       $('#yt', z)?.addEventListener('input', (e) => { const id = idYoutube(e.target.value); $('#yt-vista', z).innerHTML = id ? `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" style="max-width:320px;border-radius:12px">` : (e.target.value ? '<p class="error">No reconozco ese enlace de YouTube.</p>' : ''); });
       $$('#tipo-ex .chip', z).forEach((x) => x.onclick = () => { d.tipo = x.dataset.v; $$('#tipo-ex .chip', z).forEach((y) => y.classList.toggle('si', y === x)); });
@@ -975,7 +1175,7 @@ async function editorCurso(id) {
           try {
             toast(`Subiendo ${a.name}…`);
             const r = await subirA('materiales', a);
-            if (b.tipo === 'imagen') { const vieja = d.ruta; d.ruta = r; if (vieja) api.borrarArchivo('materiales', vieja).catch(() => {}); }
+            if (b.tipo === 'imagen') { const vieja = d.ruta; d.ruta = r; if (vieja && !bloques.some((x) => x.id !== b.id && rutasDe(x).includes(vieja))) api.borrarArchivo('materiales', vieja).catch(() => {}); }
             else (d.archivos ||= []).push({ ruta: r, nombre: a.name });
           } catch (x) { toast(mensajeError(x)); }
         }
@@ -984,7 +1184,7 @@ async function editorCurso(id) {
       });
       z.onclick = async (e) => {
         const t = e.target.closest('button'); if (!t) return;
-        if (t.dataset.quitar !== undefined) { leer(); const [a] = d.archivos.splice(Number(t.dataset.quitar), 1); dibujar(); b.datos = d; await api.guardarBloque({ id: b.id, curso_id: b.curso_id, orden: b.orden, tipo: b.tipo, titulo: b.titulo, datos: d }); api.borrarArchivo('materiales', a.ruta).catch(() => {}); }
+        if (t.dataset.quitar !== undefined) { leer(); const [a] = d.archivos.splice(Number(t.dataset.quitar), 1); dibujar(); b.datos = d; await api.guardarBloque({ id: b.id, curso_id: b.curso_id, orden: b.orden, tipo: b.tipo, titulo: b.titulo, datos: d }); if (!bloques.some((x) => x.id !== b.id && rutasDe(x).includes(a.ruta)) && !d.archivos.some((x) => x.ruta === a.ruta)) api.borrarArchivo('materiales', a.ruta).catch(() => {}); }
         else if (t.dataset.subirA !== undefined) { leer(); const k = Number(t.dataset.subirA); [d.archivos[k - 1], d.archivos[k]] = [d.archivos[k], d.archivos[k - 1]]; dibujar(); }
         else if (t.dataset.quitarP !== undefined) { leer(); preguntas.splice(Number(t.dataset.quitarP), 1); dibujar(); }
         else if (t.dataset.quitarO !== undefined) { leer(); const p = preguntas[Number(t.closest('.pregunta-edit').dataset.p)], j = Number(t.dataset.quitarO); p.opciones.splice(j, 1); if (p.correcta === j) p.correcta = -1; else if (p.correcta > j) p.correcta--; dibujar(); }
